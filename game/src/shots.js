@@ -1,94 +1,112 @@
-// Screenshot scenes behind ?shot=cover|reel|shop|dusk. Each stages a real moment of the game
-// with the game's own functions — recordCatch stamps the ledger, sellAll pays the warung price —
-// so the frame is what playing really looks like, and the same seed always gives the same frame.
-import { speciesById } from './data.js';
-import { PHASE, recordCatch, sellAll, startDay } from './world.js';
+// Deterministic screenshot scenes behind ?shot=cover|reel|shop|dusk&seed=N.
+// Each scene plays the real rules forward, then poses the world so the frame
+// shows water, line, fish, counted catch and the ledger or warung at once.
+import { DAY_END_MINUTES, DAY_START_MINUTES } from './data.js';
+import {
+  PHASE_CAUGHT, PHASE_COVER, PHASE_DUSK, PHASE_REEL, PHASE_SHOP, PHASE_SPOT,
+  chooseSpot, continueAfterCatch, hookFish, lockCast, openWarung, sellBasket,
+  simulateDawn, startWeek, stepWorld,
+} from './world.js';
 
-function morningLedger(world) {
-  // A dawn already fished: five stamped catches, one sold cheap at first light.
-  world.clock = 372;
-  recordCatch(world, speciesById('baung'), 1.84);
-  world.clock = 418;
-  recordCatch(world, speciesById('jelawat'), 0.92);
-  world.clock = 455;
-  recordCatch(world, speciesById('gabus'), 1.36);
-  sellAll(world);
-  world.clock = 512;
-  recordCatch(world, speciesById('patin'), 2.61);
-  world.clock = 548;
-  recordCatch(world, speciesById('kelabau'), 0.64);
-  world.clock = 586;
-  recordCatch(world, speciesById('lais'), 0.48);
-  world.perfectHooks = 2;
-  world.casts = 9;
+export const SHOT_NAMES = ['cover', 'reel', 'shop', 'dusk'];
+
+function stageCover(world) {
+  // A morning already underway behind the title: basket has fish, the ledger
+  // has rows, the bobber is out and a toman is leaping beside it.
+  simulateDawn(world, 5);
+  world.phase = PHASE_COVER;
+  world.day = 2;
+  world.earnedTotal = 132; // day 1 already sold at the warung
+  world.coins = 96;
+  world.minutes = DAY_START_MINUTES + 38;
+  world.spotId = 'rambai';
+  world.bobberX = 0.59;
+  world.splash = 0.9;
+  return world;
 }
 
-function hookFish(world, speciesId, kg, distance, tension, surge) {
-  world.fish = {
-    species: speciesById(speciesId),
-    kg,
-    distance,
-    tension,
-    surge,
-    telegraph: false,
-    surgeT: surge ? 0.8 : 1.6,
-    slackT: 0,
-    leapT: surge ? 1 : 0.55,
-    perfect: true,
-  };
-  world.phase = PHASE.REELING;
+function stageReel(world) {
+  simulateDawn(world, 3);
+  world.minutes = DAY_START_MINUTES + 74;
+  world.day = 2;
+  chooseSpot(world, 'rambai');
+  world.baitId = 'seluang';
+  world.castPower = 0.72;
+  lockCast(world);
+  world.waitTimer = 0;
+  stepWorld(world, 0.01, {});
+  hookFish(world);
+  // Force the hero fish of the frame: a heavy toman mid-run, line taut.
+  world.hooked = { speciesId: 'toman', kg: 4.86 };
+  world.phase = PHASE_REEL;
+  world.tension = 0.68;
+  world.lineDistance = 0.58;
+  world.fishRun = 1.1;
+  world.runTimer = 0.9;
+  world.splash = 1;
+  world.message = 'Toman besar lari ke akar rambai!';
+  return world;
 }
 
-/** Set world to the named scene and return the ui flags to draw it with. */
+function stageShop(world) {
+  simulateDawn(world, 7);
+  world.day = 3;
+  world.minutes = DAY_START_MINUTES + 320;
+  world.coins = Math.max(world.coins, 132);
+  world.earnedTotal = 248; // two dawns already in the ledger
+  if (world.basket.length === 0) {
+    world.basket.push(
+      { day: 3, speciesId: 'baung', kg: 2.4, value: 62, spotId: 'lubuk', baitId: 'udang' },
+      { day: 3, speciesId: 'jelawat', kg: 1.85, value: 52, spotId: 'rungan', baitId: 'jagung' },
+      { day: 3, speciesId: 'udang', kg: 0.32, value: 18, spotId: 'rungan', baitId: 'cacing' },
+    );
+  }
+  openWarung(world);
+  world.phase = PHASE_SHOP;
+  return world;
+}
+
+function stageDusk(world) {
+  simulateDawn(world, 9);
+  world.day = 3;
+  world.minutes = DAY_END_MINUTES - 6;
+  // Guarantee a full-looking page even on an unlucky seed.
+  if (world.ledger.length < 5) {
+    const extras = [
+      { day: 3, speciesId: 'toman', kg: 3.92, value: 133, spotId: 'rambai', baitId: 'seluang' },
+      { day: 3, speciesId: 'baung', kg: 2.15, value: 56, spotId: 'lubuk', baitId: 'udang' },
+      { day: 3, speciesId: 'gurami', kg: 1.44, value: 46, spotId: 'rambai', baitId: 'laron' },
+      { day: 3, speciesId: 'jelawat', kg: 1.7, value: 48, spotId: 'rungan', baitId: 'jagung' },
+      { day: 3, speciesId: 'lais', kg: 0.42, value: 13, spotId: 'rungan', baitId: 'udang' },
+    ];
+    for (const extra of extras) {
+      world.ledger.push(extra);
+      world.speciesSeen[extra.speciesId] = (world.speciesSeen[extra.speciesId] || 0) + 1;
+    }
+  }
+  world.ledger.forEach((entry) => { entry.day = 3; });
+  if (world.earnedTotal < 240) {
+    world.earnedTotal = 386;
+    world.coins = Math.max(world.coins, 214);
+  }
+  world.basket = []; // sold to Bu Sari before the lamps came on
+  world.phase = PHASE_DUSK;
+  world.message = 'Senja hari 3. Ledger ditutup, lampu warung menyala.';
+  return world;
+}
+
 export function stageShot(name, world) {
-  startDay(world, false);
-  const ui = { shop: false, help: false, paused: false, muted: false };
-  if (name === 'reel') {
-    morningLedger(world);
-    world.clock = 706; // 11:46, the warung price climbing toward lunch
-    world.spotIndex = 3; // Bawah Jembatan
-    world.rain = true;
-    world.castX = 0.86;
-    hookFish(world, 'toman', 3.42, 58, 74, true);
-    world.message = 'Toman besar berlari di bawah jembatan — lepas gulungan!';
-    world.messageT = 9;
-    return ui;
-  }
-  if (name === 'shop') {
-    morningLedger(world);
-    world.clock = 724; // 12:04, Ibu Sari pays the lunch peak
-    world.spotIndex = 2;
-    world.phase = PHASE.READY;
-    world.owned.add('senar-nilon');
-    world.owned.add('petromaks');
-    ui.shop = true;
-    world.message = 'Jam makan siang: harga warung di puncaknya.';
-    world.messageT = 9;
-    return ui;
-  }
-  if (name === 'dusk') {
-    morningLedger(world);
-    world.clock = 664;
-    recordCatch(world, speciesById('toman'), 3.42);
-    world.clock = 721;
-    sellAll(world);
-    world.clock = 812;
-    recordCatch(world, speciesById('gurami'), 1.18);
-    world.clock = 902;
-    recordCatch(world, speciesById('baung'), 2.24);
-    world.clock = 1080;
-    world.spotIndex = 4;
-    world.phase = PHASE.DAYEND;
-    world.messageT = 0;
-    return ui;
-  }
-  // cover: dawn at Lubuk Riam, a baung leaping on the line, the ledger already counting
-  morningLedger(world);
-  world.clock = 398; // 06:38, gold light on the rapids pool
-  world.spotIndex = 1;
-  world.castX = 0.78;
-  hookFish(world, 'baung', 2.87, 66, 46, true);
-  world.message = 'Baung 2,9 kg melompat di ujung senar di Lubuk Riam!';
-  world.messageT = 9;
-  return ui;
+  if (name === 'reel') return stageReel(world);
+  if (name === 'shop') return stageShop(world);
+  if (name === 'dusk') return stageDusk(world);
+  return stageCover(world);
+}
+
+// Kept for callers that stage by hand: a fresh week at first light.
+export function freshDawn(world) {
+  startWeek(world);
+  world.phase = PHASE_SPOT;
+  if (world.phase === PHASE_CAUGHT) continueAfterCatch(world);
+  sellBasket(world);
+  return world;
 }
